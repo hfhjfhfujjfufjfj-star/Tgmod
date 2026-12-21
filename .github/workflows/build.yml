@@ -47,6 +47,14 @@ jobs:
       - name: Accept SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
+      - name: Fix gradle.properties for JDK 17
+        working-directory: ${{ runner.temp }}/tg
+        run: |
+          grep -rn "MaxPermSize" --include=gradle.properties . || true
+          find . -name gradle.properties -not -path "*/build/*" \
+            -exec sed -i -E 's/-XX:MaxPermSize=[0-9]+[kKmMgG]?//g' {} +
+          echo "after fix:"; grep -rn "MaxPermSize" --include=gradle.properties . || echo "none left"
+
       - name: Build
         working-directory: ${{ runner.temp }}/tg
         run: |
