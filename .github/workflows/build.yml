@@ -1,0 +1,62 @@
+name: Build Telegram mod APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - overlay.zip
+      - .github/workflows/build.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout this repo (contains overlay.zip)
+        uses: actions/checkout@v4
+
+      - name: Unpack overlay
+        run: |
+          test -f overlay.zip || { echo "overlay.zip not found in repo root"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/mod"
+          unzip -q overlay.zip -d "$RUNNER_TEMP/mod"
+          ls -R "$RUNNER_TEMP/mod" | head -40
+
+      - name: Clone Telegram-FOSS
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/Telegram-FOSS-Team/Telegram-FOSS.git "$RUNNER_TEMP/tg"
+          git -C "$RUNNER_TEMP/tg" log -1 --format='Telegram-FOSS commit: %H'
+
+      - name: Apply mod
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then
+            echo "Add secrets TG_API_ID and TG_API_HASH (from my.telegram.org)"; exit 1
+          fi
+          python3 "$RUNNER_TEMP/mod/apply_patch.py" "$RUNNER_TEMP/tg" \
+            "$TG_API_ID" "$TG_API_HASH" "org.swap.vamptg"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build
+        working-directory: ${{ runner.temp }}/tg
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleAfatDebug || ./gradlew --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-mod-apk
+          path: ${{ runner.temp }}/tg/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
