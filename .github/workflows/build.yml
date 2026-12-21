@@ -63,7 +63,7 @@ jobs:
         run: |
           set -eo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build
+          sudo apt-get install -y -qq ninja-build yasm nasm pkg-config make
           NDKV=$(grep -rhoE "ndkVersion[ =]+['\"][0-9.]+['\"]" ../build.gradle ../../*/build.gradle 2>/dev/null | head -1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" || true)
           echo "ndkVersion from gradle: ${NDKV:-none}"
           if [ -n "$NDKV" ]; then
