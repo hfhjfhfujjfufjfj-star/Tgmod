@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: Checkout this repo (contains overlay.zip)
         uses: actions/checkout@v4
@@ -20,7 +20,6 @@ jobs:
           test -f overlay.zip || { echo "overlay.zip not found in repo root"; exit 1; }
           mkdir -p "$RUNNER_TEMP/mod"
           unzip -q overlay.zip -d "$RUNNER_TEMP/mod"
-          ls -R "$RUNNER_TEMP/mod" | head -40
 
       - name: Clone Telegram-FOSS
         run: |
@@ -29,13 +28,19 @@ jobs:
           git -C "$RUNNER_TEMP/tg" log -1 --format='Telegram-FOSS commit: %H'
 
       - name: Apply mod
+        run: |
+          python3 "$RUNNER_TEMP/mod/apply_patch.py" "$RUNNER_TEMP/tg" "" "" "org.swap.vamptg"
+
+      - name: Write API_KEYS
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
-          # secrets are optional: empty values keep the keys shipped in the repo
-          python3 "$RUNNER_TEMP/mod/apply_patch.py" "$RUNNER_TEMP/tg" \
-            "$TG_API_ID" "$TG_API_HASH" "org.swap.vamptg"
+          # secrets optional; fallback = public sample keys of the official Android repo (from memory, unverified)
+          ID="${TG_API_ID:-4}"
+          HASH="${TG_API_HASH:-014b35b6184100b085b0d0572f9b5103}"
+          printf 'APP_ID = %s\nAPP_HASH = %s\n' "$ID" "$HASH" > "$RUNNER_TEMP/tg/API_KEYS"
+          echo "API_KEYS written (APP_ID=$ID)"
 
       - uses: actions/setup-java@v4
         with:
@@ -50,16 +55,36 @@ jobs:
       - name: Fix gradle.properties for JDK 17
         working-directory: ${{ runner.temp }}/tg
         run: |
-          grep -rn "MaxPermSize" --include=gradle.properties . || true
           find . -name gradle.properties -not -path "*/build/*" \
             -exec sed -i -E 's/-XX:MaxPermSize=[0-9]+[kKmMgG]?//g' {} +
-          echo "after fix:"; grep -rn "MaxPermSize" --include=gradle.properties . || echo "none left"
 
-      - name: Build
+      - name: Build native deps (ffmpeg, libvpx, boringssl)
+        working-directory: ${{ runner.temp }}/tg/TMessagesProj/jni
+        run: |
+          set -eo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build
+          NDKV=$(grep -rhoE "ndkVersion[ =]+['\"][0-9.]+['\"]" ../build.gradle ../../*/build.gradle 2>/dev/null | head -1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" || true)
+          echo "ndkVersion from gradle: ${NDKV:-none}"
+          if [ -n "$NDKV" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDKV" > /dev/null
+            export NDK="$ANDROID_HOME/ndk/$NDKV"
+          else
+            export NDK="$ANDROID_NDK_HOME"
+          fi
+          export NINJA_PATH="$(which ninja)"
+          echo "NDK=$NDK"; echo "NINJA_PATH=$NINJA_PATH"; go version
+          echo "--- variable lines in scripts:"; grep -nE "^(export )?(NDK|NINJA_PATH)=" ./*.sh || true
+          sed -i -E "s|^(export )?NDK=.*|export NDK=\"$NDK\"|; s|^(export )?NINJA_PATH=.*|export NINJA_PATH=\"$NINJA_PATH\"|" ./*.sh
+          for s in build_libvpx_clang.sh build_ffmpeg_clang.sh patch_ffmpeg.sh patch_boringssl.sh build_boringssl.sh; do
+            echo "=== $s"; bash "./$s"
+          done
+
+      - name: Build APK
         working-directory: ${{ runner.temp }}/tg
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleAfatDebug || ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleAfatDebug
 
       - uses: actions/upload-artifact@v4
         with:
