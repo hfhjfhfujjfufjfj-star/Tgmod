@@ -33,9 +33,7 @@ jobs:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
-          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then
-            echo "Add secrets TG_API_ID and TG_API_HASH (from my.telegram.org)"; exit 1
-          fi
+          # secrets are optional: empty values keep the keys shipped in the repo
           python3 "$RUNNER_TEMP/mod/apply_patch.py" "$RUNNER_TEMP/tg" \
             "$TG_API_ID" "$TG_API_HASH" "org.swap.vamptg"
 
